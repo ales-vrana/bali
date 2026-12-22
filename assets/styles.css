@@ -181,3 +181,8 @@ dialog.lead::backdrop { background: rgba(16, 32, 31, 0.6); }
 .lead-status:empty { display: none; }
 .lead-status.ok { color: var(--ink); font-weight: 500; }
 .lead-status.err { color: #8A2B1E; }
+
+/* Footer line at the very end of the page */
+.site-footer { width: 100%; padding-top: 20px; border-top: 1px solid #33443F; font-size: 15px; color: #DDE5E0; }
+.site-footer a { color: #FFFFFF; font-weight: 600; }
+.site-footer a:hover { color: var(--brass-light); }
