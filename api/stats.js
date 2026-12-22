@@ -180,7 +180,8 @@ module.exports = async (req, res) => {
     const LEAD_RANGE = RANGE.replace(/started_at/g, 'l.ts');
     const leads = await query(
       `SELECT to_char(l.ts AT TIME ZONE $3, 'YYYY-MM-DD HH24:MI') AS sent, l.email, l.lang, l.country, l.status, l.error,
-              s.utm_source, s.utm_medium, s.utm_campaign, s.utm_content
+              s.utm_source, s.utm_medium, s.utm_campaign, s.utm_content, s.ref_host, s.city, s.device,
+              s.engaged_ms, s.max_scroll, s.cta_clicks
        FROM leads l LEFT JOIN sessions s ON s.session_id = l.session_id
        WHERE ${LEAD_RANGE} ORDER BY l.ts DESC LIMIT 200`,
       params
