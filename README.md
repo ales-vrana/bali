@@ -39,7 +39,8 @@ Two things run on every page:
 | Variable | Value |
 |---|---|
 | `DATABASE_URL` | Postgres connection string. Added automatically when you create a Neon database under the project's Storage tab. |
-| `ADMIN_PASSWORD` | Password for `/admin/`. Choose a long one. |
+| `ADMIN_EMAIL` | Login e-mail for `/admin/`. |
+| `ADMIN_PASSWORD` | Login password for `/admin/`. Choose a long one. |
 
 Redeploy after adding them. Tables are created automatically on the first visit.
 

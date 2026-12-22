@@ -1,16 +1,54 @@
 // Returns aggregated traffic statistics for the admin page.
-// Protected by the ADMIN_PASSWORD environment variable (sent as a Bearer token).
+// Protected by a login: ADMIN_EMAIL and ADMIN_PASSWORD environment variables,
+// sent by the admin page as HTTP Basic credentials.
 const crypto = require('crypto');
 const { query } = require('./_lib/db');
 
+function same(a, b) {
+  const x = crypto.createHash('sha256').update(String(a)).digest();
+  const y = crypto.createHash('sha256').update(String(b)).digest();
+  return crypto.timingSafeEqual(x, y);
+}
+
+// Returns null when the login is not configured, otherwise true or false.
 function authorized(req) {
-  const expected = process.env.ADMIN_PASSWORD;
-  if (!expected) return null;
+  const email = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+  const password = process.env.ADMIN_PASSWORD;
+  if (!email || !password) return null;
   const header = req.headers.authorization || '';
-  const given = header.startsWith('Bearer ') ? header.slice(7) : '';
-  const a = crypto.createHash('sha256').update(given).digest();
-  const b = crypto.createHash('sha256').update(expected).digest();
-  return crypto.timingSafeEqual(a, b);
+  if (!header.startsWith('Basic ')) return false;
+  let decoded = '';
+  try { decoded = Buffer.from(header.slice(6), 'base64').toString('utf8'); } catch (e) { return false; }
+  const cut = decoded.indexOf(':');
+  if (cut < 0) return false;
+  const givenEmail = decoded.slice(0, cut).trim().toLowerCase();
+  const givenPassword = decoded.slice(cut + 1);
+  // Both comparisons always run, so timing does not reveal which part was wrong.
+  const okEmail = same(givenEmail, email);
+  const okPassword = same(givenPassword, password);
+  return okEmail && okPassword;
+}
+
+// Slows down password guessing: 8 wrong attempts from one address lock it out for 15 minutes.
+// Kept in memory, so it is per server instance, which is enough to make guessing impractical.
+const FAILS = new Map();
+const MAX_FAILS = 8;
+const LOCK_MS = 15 * 60 * 1000;
+function clientIp(req) {
+  const raw = req.headers['x-forwarded-for'];
+  return String(Array.isArray(raw) ? raw[0] : raw || 'unknown').split(',')[0].trim();
+}
+function locked(ip) {
+  const f = FAILS.get(ip);
+  if (!f) return false;
+  if (Date.now() - f.first > LOCK_MS) { FAILS.delete(ip); return false; }
+  return f.count >= MAX_FAILS;
+}
+function noteFail(ip) {
+  const f = FAILS.get(ip);
+  if (!f || Date.now() - f.first > LOCK_MS) FAILS.set(ip, { count: 1, first: Date.now() });
+  else f.count += 1;
+  if (FAILS.size > 5000) FAILS.clear();
 }
 
 function send(res, status, data) {
@@ -46,9 +84,15 @@ const METRICS = `
 `;
 
 module.exports = async (req, res) => {
+  const ip = clientIp(req);
+  if (locked(ip)) return send(res, 429, { error: 'locked' });
   const ok = authorized(req);
-  if (ok === null) return send(res, 503, { error: 'ADMIN_PASSWORD is not set on the server' });
-  if (!ok) return send(res, 401, { error: 'Wrong password' });
+  if (ok === null) return send(res, 503, { error: 'login_not_configured' });
+  if (!ok) {
+    noteFail(ip);
+    return send(res, 401, { error: 'wrong_login' });
+  }
+  FAILS.delete(ip);
 
   const q = req.query || {};
   const tz = ZONES.has(q.tz) ? q.tz : 'Europe/Prague';
@@ -63,6 +107,8 @@ module.exports = async (req, res) => {
     const totals = await query(
       `SELECT ${METRICS},
          count(*) FILTER (WHERE is_new_visitor)::int AS new_visitors,
+         count(DISTINCT visitor_id) FILTER (WHERE NOT is_new_visitor)::int AS returning_visitors,
+         count(DISTINCT visitor_id) FILTER (WHERE is_new_visitor)::int AS first_time_visitors,
          COALESCE(round(avg(max_scroll)), 0)::int AS avg_scroll,
          round(percentile_cont(0.5) WITHIN GROUP (ORDER BY first_cta_ms)
                FILTER (WHERE first_cta_ms IS NOT NULL))::int AS median_first_cta_ms
@@ -154,7 +200,7 @@ module.exports = async (req, res) => {
     });
   } catch (err) {
     console.error('stats failed:', err.code || '', err.message);
-    if (err.code === 'NO_DB') return send(res, 503, { error: 'Database is not connected (DATABASE_URL is missing)' });
-    return send(res, 500, { error: 'Database query failed' });
+    if (err.code === 'NO_DB') return send(res, 503, { error: 'no_database' });
+    return send(res, 500, { error: 'query_failed' });
   }
 };

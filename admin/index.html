@@ -80,6 +80,8 @@ td.empty { text-align: center; color: var(--ink-mute); padding: 20px; }
 <form class="login" id="login" hidden>
 <div class="eyebrow">balibeach.cloud</div>
 <h1>Návštěvnost</h1>
+<label for="email">E-mail</label>
+<input type="email" id="email" autocomplete="username" inputmode="email" required>
 <label for="pw">Heslo</label>
 <input type="password" id="pw" autocomplete="current-password" required>
 <div class="error" id="login-error" role="alert"></div>
@@ -138,7 +140,7 @@ td.empty { text-align: center; color: var(--ink-mute); padding: 20px; }
 <div class="dist" id="d-duration"></div>
 </section>
 <section class="panel">
-<h2>Jak daleko doscrollovali</h2>
+<h2>Kolik procent stránky viděli</h2>
 <p class="hint">Nejhlubší místo stránky, které návštěvník viděl.</p>
 <div class="dist" id="d-scroll"></div>
 </section>
@@ -187,7 +189,7 @@ td.empty { text-align: center; color: var(--ink-mute); padding: 20px; }
 (function () {
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
-  var KEY = 'bb_admin_pw';
+  var KEY = 'bb_admin_auth';
   var range = '6';
 
   function esc(v) {
@@ -229,17 +231,24 @@ td.empty { text-align: center; color: var(--ink-mute); padding: 20px; }
   function load() {
     var url = '/api/stats?from=' + $('from').value + '&to=' + $('to').value + '&tz=' + encodeURIComponent($('tz').value);
     $('app-error').textContent = '';
-    return fetch(url, { headers: { Authorization: 'Bearer ' + pw() } }).then(function (r) {
+    return fetch(url, { headers: { Authorization: 'Basic ' + pw() } }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (data) {
         if (r.status === 401) {
           try { sessionStorage.removeItem(KEY); } catch (e) {}
           show(false);
-          $('login-error').textContent = 'Nesprávné heslo.';
+          $('login-error').textContent = 'Nesprávný e-mail nebo heslo.';
+          return;
+        }
+        if (r.status === 429) {
+          try { sessionStorage.removeItem(KEY); } catch (e) {}
+          show(false);
+          $('login-error').textContent = 'Příliš mnoho pokusů. Zkus to znovu za 15 minut.';
           return;
         }
         if (!r.ok) {
           show(true);
-          $('app-error').textContent = 'Data se nepodařilo načíst: ' + (data.error || ('chyba ' + r.status));
+          var MSG = { no_database: 'Přihlášení proběhlo, ale databáze ještě není připojená. Ve Vercelu ji vytvoř v záložce Storage (Neon) a znovu nasaď.', login_not_configured: 'Na serveru není nastavený přihlašovací e-mail a heslo.', query_failed: 'Dotaz do databáze selhal.' };
+          $('app-error').textContent = MSG[data.error] || ('Data se nepodařilo načíst (chyba ' + r.status + ').');
           return;
         }
         show(true);
@@ -332,7 +341,8 @@ td.empty { text-align: center; color: var(--ink-mute); padding: 20px; }
   function render(d) {
     var t = d.totals || {};
     $('tiles').innerHTML = [
-      tile('Návštěvníci', num(t.visitors), 'z toho noví: ' + num(t.new_visitors)),
+      tile('Unikátní návštěvníci', num(t.visitors), 'poprvé na webu: ' + num(t.first_time_visitors)),
+      tile('Vracející se', num(t.returning_visitors), pct(t.returning_visitors, t.visitors) + ' návštěvníků přišlo znovu'),
       tile('Návštěvy', num(t.sessions), 'zobrazení stránek: ' + num(t.pageviews)),
       tile('Kliky na WhatsApp', num(t.cta_clicks), 'návštěv s klikem: ' + num(t.cta_sessions)),
       tile('Zájemci e-mailem', num((d.leads || []).filter(function (l) { return l.status === 'sent'; }).length), 'odeslané info e-maily'),
@@ -340,7 +350,7 @@ td.empty { text-align: center; color: var(--ink-mute); padding: 20px; }
       tile('Medián času', dur(t.median_ms), 'průměr: ' + dur(t.avg_ms)),
       tile('Čas do kliku', dur(t.median_first_cta_ms), 'medián u těch, kdo klikli'),
       tile('Okamžité odchody', pct(t.bounces, t.sessions), 'pod 10 s a bez kliku'),
-      tile('Hloubka scrollu', num(t.avg_scroll) + ' %', 'průměr přes návštěvy')
+      tile('Viděli ze stránky', num(t.avg_scroll) + ' %', 'průměrná část stránky, kterou si prošli')
     ].join('');
 
     chart(d.daily || []);
@@ -380,7 +390,8 @@ td.empty { text-align: center; color: var(--ink-mute); padding: 20px; }
   $('login').addEventListener('submit', function (e) {
     e.preventDefault();
     $('login-error').textContent = '';
-    try { sessionStorage.setItem(KEY, $('pw').value); } catch (err) {}
+    var token = btoa(unescape(encodeURIComponent($('email').value.trim() + ':' + $('pw').value)));
+    try { sessionStorage.setItem(KEY, token); } catch (err) {}
     $('pw').value = '';
     load();
   });
